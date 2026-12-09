@@ -16,3 +16,7 @@ in the composition of the final Scene.
 
 In other words, 2D elements should probably be treated as another primitive in the scene assembly, one which can either end up in the final render
 (eg the Plate) or as a "proxy" for generated 3D assets (guide images etc).
+
+USDS is *not* intended as an editorial format.  It does not define cuts, or in and out points.  It is also not used to conform time based elements or specify image compositing operations.
+
+It **is** meant to simplify the assembly of complex scenes which are a combination of 2D elements, 3D primitives and synthetic elements derived either from 2D to 3D or from 3D to 2D.
