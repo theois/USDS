@@ -1,0 +1,707 @@
+#usda 1.0
+(
+    """
+    USDS — "USD for Shots"
+
+    A codeless USD schema for describing film / animation / VFX shot assembly:
+    plates, proxies, CG renders, comp elements, control inputs for generative
+    processes, and the provenance that connects them.
+
+    Design principles
+    -----------------
+    1. Orthogonal axes. Fidelity (proxy vs render) is USD `purpose`. Role
+       (plate / cg / control / ...) is a separate axis on UsdsElementAPI.
+       Version, state, colour and provenance are each their own axis again.
+       Nothing here re-encodes what core USD already models.
+
+    2. Complement, don't replace. Every entity carries an optional external
+       tracker identifier (Prism, Ayon, Kitsu, Flow) so this layer describes
+       structure while the tracker remains the system of record for
+       scheduling, assignment and approval workflow.
+
+    3. Archivable. Asset references record BOTH an abstract, resolver-
+       dependent identifier and the concrete path it resolved to, so a .usds
+       file remains auditable when read outside the pipeline that made it.
+
+    4. Machine-legible. Closed token vocabularies wherever a vocabulary is
+       actually closed; free strings only where they genuinely cannot be.
+    """
+    subLayers = [
+        @usd/schema.usda@,
+        @usdGeom/schema.usda@
+    ]
+)
+
+over "GLOBAL" (
+    customData = {
+        string libraryName       = "usdsSchema"
+        string libraryPath       = "."
+        string libraryPrefix     = ""
+        # libraryPrefix is deliberately EMPTY. Under skipCodeGeneration the
+        # class names below become the registered USD type identifiers
+        # verbatim, so they are prefixed by hand ("UsdsShot", not "Shot") to
+        # avoid collision with studio or vendor schemas. Setting libraryPrefix
+        # as well would double the prefix in the generated TfType names
+        # ("UsdsUsdsShot") — harmless, since no C++ exists, but noise.
+        bool   skipCodeGeneration = true
+    }
+)
+{
+}
+
+
+# ---------------------------------------------------------------------------
+# Applied API schemas — the orthogonal axes
+# ---------------------------------------------------------------------------
+
+class "UsdsElementAPI" (
+    inherits = </APISchemaBase>
+    doc = """Marks a prim as a production element and declares its ROLE in the
+    shot. Applicable to anything: a UsdsImageSequence, a Mesh, a Scope holding
+    a referenced CG payload, a UsdVolVolume.
+
+    Role is deliberately NOT `purpose`. `purpose` answers 'which fidelity of
+    this thing should I draw', and inherits down namespace. Role answers 'what
+    job does this thing do in the shot', and does not. A control element can
+    perfectly well exist at both proxy and render fidelity.
+
+    Idiomatic pairing: role = "control" together with purpose = "guide", so
+    that control inputs are visible in a viewport but excluded from a render.
+    """
+    customData = {
+        token apiSchemaType = "singleApply"
+    }
+)
+{
+    uniform token usds:element:role = "unknown" (
+        allowedTokens = ["plate", "matte", "cg", "comp", "control",
+                         "reference", "deliverable", "audio", "unknown"]
+        doc = """What job this element does.
+
+        plate       — original photography or scanned source.
+        matte       — roto, keys, masks, cryptomatte, AOV-as-matte.
+        cg          — rendered CG imagery or the 3D scene that produces it.
+        comp        — a composited result, intermediate or otherwise.
+        control     — an input that STEERS a generative or algorithmic
+                      process rather than appearing in the image: ControlNet
+                      depth/pose/canny guides, IP-adapter references,
+                      style exemplars, inpaint masks. Not composited directly.
+        reference   — witness cam, on-set reference, lookdev board, LIDAR.
+                      Informational only; never reaches the image.
+        deliverable — an element designated for outbound delivery.
+        audio       — dialogue, FX, temp score.
+        """
+    )
+
+    uniform token usds:element:state = "wip" (
+        allowedTokens = ["wip", "pending", "published", "approved",
+                         "rejected", "omitted", "missing"]
+        doc = """Lifecycle state. `published` implies the referenced asset is
+        immutable (see UsdsVersionAPI:immutable). `missing` is an explicit
+        assertion that the element is required but does not yet exist — this
+        is what lets an agent distinguish 'not authored' from 'authored as a
+        known gap' and plan accordingly."""
+    )
+
+    uniform string usds:element:name = "" (
+        doc = """Human-facing short name, stable across versions. Distinct
+        from the prim name, which must be a valid USD identifier."""
+    )
+
+    uniform string usds:element:department = "" (
+        doc = """Owning department. Left as a free string because department
+        taxonomies are genuinely studio-specific; validate against a
+        show-level allowlist rather than baking one in here."""
+    )
+
+    uniform string usds:element:description = "" (
+        doc = "Free-text note. Not machine-interpreted."
+    )
+
+    rel usds:element:generatedBy (
+        doc = """Targets one or more UsdsGeneration prims describing how this
+        element was produced. Multiple targets express successive operations
+        or competing attempts; order is not significant, use the generation's
+        own executedAt to sequence them.
+
+        This is the PROV-O shape: element = entity, UsdsGeneration = activity,
+        model/artist = agents."""
+    )
+
+    rel usds:element:derivedFrom (
+        doc = """Non-generative lineage: the elements this one was made from.
+        A comp derivedFrom its plate and its CG passes; a proxy derivedFrom
+        its full-res original. Use generatedBy instead when there is a
+        describable operation worth recording."""
+    )
+}
+
+
+class "UsdsVersionAPI" (
+    inherits = </APISchemaBase>
+    doc = """Identity and versioning for a prim that stands in for an external
+    asset.
+
+    Deliberately mirrors, rather than replaces, core `assetInfo`. Author both:
+    assetInfo is what existing USD tooling reads, and these attributes are what
+    survives validation, typed query and schema evolution. The redundancy is
+    the point — dictionary-valued metadata cannot be validated or fallback-
+    defaulted, and dictionaries are the usual place pipeline schemas rot.
+
+    The identifier/resolvedPath pair is the archivability contract: identifier
+    records INTENT (what was asked for), resolvedPath records the SNAPSHOT
+    (what was actually bound at author time)."""
+    customData = {
+        token apiSchemaType = "singleApply"
+    }
+)
+{
+    uniform string usds:version:identifier = "" (
+        doc = """Abstract, resolver-dependent asset identifier, e.g.
+        "show/seq010/0020/comp/main". Deliberately a string, not an asset:
+        it is not required to resolve, and must not be rewritten by
+        usdzip / flatten / dependency analysis."""
+    )
+
+    uniform asset usds:version:resolvedPath = @@ (
+        doc = """The concrete path this identifier resolved to when the layer
+        was authored. Typed as `asset` so it participates in Ar resolution,
+        relative-path anchoring and package extraction."""
+    )
+
+    uniform int usds:version:number = 0 (
+        doc = "Monotonic version number. 0 means unversioned or unknown."
+    )
+
+    uniform bool usds:version:immutable = false (
+        doc = """True asserts that resolvedPath will never change content.
+        Immutability is what makes agent reasoning tractable: without it,
+        every cached inference about a shot must be revalidated. Publish
+        steps should set this; work-in-progress should not."""
+    )
+
+    uniform string usds:version:contentHash = "" (
+        doc = """Digest of the referenced content, for integrity checking and
+        change detection. Empty means not computed."""
+    )
+
+    uniform token usds:version:hashAlgorithm = "none" (
+        allowedTokens = ["none", "sha256", "blake3", "xxh3", "md5"]
+    )
+
+    uniform string usds:version:createdAt = "" (
+        doc = "ISO 8601 timestamp with timezone offset, e.g. 2026-07-14T09:31:00+01:00."
+    )
+
+    uniform string usds:version:createdBy = "" (
+        doc = "Identity of the human or service account that published this version."
+    )
+
+    uniform token usds:version:trackerSystem = "none" (
+        allowedTokens = ["none", "prism", "ayon", "kitsu", "flow", "ftrack", "other"]
+        doc = "Which production tracker owns the authoritative record."
+    )
+
+    uniform string usds:version:trackerId = "" (
+        doc = """Opaque entity id in that tracker. The join key that keeps
+        this schema complementary to a tracker rather than competing with it."""
+    )
+}
+
+
+class "UsdsFrameRangeAPI" (
+    inherits = </APISchemaBase>
+    doc = """Editorial framing for a shot, sequence or element.
+
+    This schema deliberately does NOT model cut semantics. USD's only
+    composition-level retime is SdfLayerOffset, which is linear offset-and-
+    scale only — no speed ramps, no non-linear retimes, no drop-frame
+    awareness. Attempting to express an edit here would produce something that
+    silently disagrees with editorial.
+
+    Instead: record the frame numbering and source timecode declaratively, and
+    let OTIO own the cut. A .usds file is a stable target for an OTIO
+    MediaReference; it is not itself a timeline."""
+    customData = {
+        token apiSchemaType = "singleApply"
+    }
+)
+{
+    uniform int usds:frames:first = 1001 (
+        doc = "First frame of the working range, excluding handles."
+    )
+
+    uniform int usds:frames:last = 1001 (
+        doc = "Last frame of the working range, inclusive, excluding handles."
+    )
+
+    uniform int usds:frames:handleIn = 0 (
+        doc = "Frames available before `first`."
+    )
+
+    uniform int usds:frames:handleOut = 0 (
+        doc = "Frames available after `last`."
+    )
+
+    uniform double usds:frames:rate = 24.0 (
+        doc = """Frame rate as a decimal. For NTSC rates author the exact
+        rational value (24000/1001 = 23.976023976...) rather than 23.98;
+        accumulated rounding across a reel is a real failure mode."""
+    )
+
+    uniform token usds:frames:rateMode = "nonDropFrame" (
+        allowedTokens = ["nonDropFrame", "dropFrame"]
+        doc = """Timecode counting mode. Only meaningful at 29.97 and 59.94.
+        Drop-frame timecode strings use ';' as the final separator."""
+    )
+
+    uniform string usds:frames:sourceTimecodeIn = "" (
+        doc = """SMPTE timecode of `first` on the source medium, as a string
+        (HH:MM:SS:FF, or HH:MM:SS;FF for drop-frame). A string rather than a
+        number because drop-frame is not expressible as a frame count without
+        also knowing the rate mode."""
+    )
+
+    uniform timecode usds:frames:stageFirst = 1001 (
+        doc = """The stage time at which `first` occurs. Typed `timecode`
+        specifically so that it is transformed by any SdfLayerOffset applied
+        to the referencing arc — meaning a shot referenced into a sequence
+        with an offset reports its own position correctly without re-authoring.
+        This is the one place where USD's retime model is genuinely useful
+        here, and the reason not to store this as a plain int."""
+    )
+}
+
+
+class "UsdsColorAPI" (
+    inherits = </APISchemaBase>
+    doc = """Colour management for an element.
+
+    NOTE before adopting: recent OpenUSD releases have been landing core
+    colour-space handling (UsdColorSpaceAPI and friends). Check whether core
+    now covers your case and prefer it if so — this schema should shrink to
+    only the OCIO-config-binding parts that core does not model.
+
+    Attribute names use the US spelling to match USD convention."""
+    customData = {
+        token apiSchemaType = "singleApply"
+    }
+)
+{
+    uniform asset usds:color:ocioConfig = @@ (
+        doc = """The OCIO config under which `space` is meaningful. A colour
+        space name without its config is not interpretable; carrying only the
+        name is the single most common way shot metadata becomes useless at
+        grade time."""
+    )
+
+    uniform string usds:color:space = "" (
+        doc = """Colour space name as it appears in the bound OCIO config,
+        e.g. "ACEScg", "Input - ARRI - V3 LogC (EI800) - Wide Gamut".
+        No allowedTokens: the vocabulary is defined by the config, not here."""
+    )
+
+    uniform string usds:color:view = "" (
+        doc = "OCIO view intended for review display, if one is prescribed."
+    )
+
+    uniform string usds:color:display = "" (
+        doc = "OCIO display intended for review, if one is prescribed."
+    )
+}
+
+
+class "UsdsControlInputAPI" (
+    inherits = </APISchemaBase>
+    doc = """A single named control input to a generative or algorithmic
+    operation. Multiple-apply, because a generation routinely has several
+    simultaneous controls at different strengths over different step ranges.
+
+    Applied properties namespace as usds:control:<instanceName>:<property>,
+    e.g. usds:control:depth:strength.
+
+    This is the schema that motivates the whole exercise: it is the piece
+    neither USD nor OTIO nor any tracker models, and it is what makes a hybrid
+    CG/generative shot reproducible.
+
+    THE VOCABULARY IS DELIBERATELY SPLIT ACROSS THREE ATTRIBUTES.
+
+    Enumerating conditioning types as one closed list bakes in current
+    practice: it over-weights edge detection, names implementations rather
+    than techniques, assumes every signal is an image, and cannot absorb a new
+    conditioning method without regenerating the schema plugin.
+
+      modality — what the signal IS, as data. Closed, tiny, essentially
+                 frozen: it answers "what loads this".
+      intent   — what the signal CONSTRAINS. Closed and slow-moving. This is
+                 the axis agents reason over, and it survives technique churn:
+                 "which controls govern motion" should keep working whether
+                 motion arrives as a pose skeleton or a speech track.
+      signal   — the specific signal, as an OPEN hierarchical token with '/'
+                 separators, e.g. "aov/depth", "motion/face/speech". No
+                 allowedTokens, because allowedTokens is an exact-match list
+                 and cannot express "anything under aov/".
+
+    New techniques become new `signal` values under existing modality/intent
+    pairs, requiring no schema change. Implementation names go in
+    `preprocessor`, not in the taxonomy: "openpose" is a tool that produces
+    signal = "motion/body/pose", not a kind of conditioning.
+
+    A NOTE ON ENFORCEMENT: USD does not enforce allowedTokens on write — it is
+    advisory metadata that populates UI dropdowns and is checked only by
+    validators. The "closed" axes are therefore closed by convention either
+    way. Register a UsdValidation validator for both the closed enums and the
+    open `signal` prefix rules; that is the only thing that actually enforces
+    any of this, and it is also where an external, versioned vocabulary file
+    belongs, so the signal list can evolve without a plugin rebuild.
+
+    PRECEDENT: core UsdSemanticsLabelsAPI solves the same open-vocabulary
+    problem by making the instance name a taxonomy and the value an
+    unconstrained token array. Worth reading before settling this. Note that
+    the instance name cannot carry the hierarchy here — instance names must be
+    valid USD identifiers, so "motion/face/speech" is legal as an attribute
+    value and illegal as an instance name.
+    """
+    customData = {
+        token apiSchemaType = "multipleApply"
+        token propertyNamespacePrefix = "usds:control"
+    }
+)
+{
+    uniform token modality = "image" (
+        allowedTokens = ["image", "video", "audio", "text", "geometry",
+                         "curve", "scalar", "other"]
+        doc = """The data form of the signal — what a consumer needs in order
+        to load it at all.
+
+        image    — a single still.
+        video    — a per-frame sequence. Distinct from image because temporal
+                   and still controls are consumed differently.
+        audio    — waveform. Lip sync, beat-driven timing, ADR.
+        text     — a string, carried inline in `value`.
+        geometry — a mesh, point cloud or camera used directly as conditioning.
+        curve    — a sampled parameter track, e.g. a blendshape weight channel.
+        scalar   — a single number.
+        """
+    )
+
+    uniform token intent = "other" (
+        allowedTokens = ["structure", "motion", "identity", "style", "region",
+                         "camera", "lighting", "semantics", "content", "other"]
+        doc = """What the signal constrains. The axis worth querying on,
+        because it survives changes in technique.
+
+        structure — form and layout: depth, normals, edges, scribble, tiles.
+        motion    — how things move: body pose, facial action, optical flow,
+                    speech driving lip sync, camera trajectory.
+        identity  — who or what a subject is: face embedding, character
+                    reference, product likeness.
+        style     — look rather than content: palette, rendering style, grade.
+        region    — where the operation applies: inpaint masks, subject mattes.
+        camera    — lens, framing, movement as a constraint on the render.
+        lighting  — HDRI, key direction, exposure intent.
+        semantics — class labels and segmentation.
+        content   — what should be depicted. Where a positive text prompt lands.
+        """
+    )
+
+    uniform token signal = "" (
+        doc = """Open hierarchical identifier, '/' separated, most general
+        segment first. Deliberately has no allowedTokens.
+
+        Examples:
+          aov/depth, aov/normal, aov/position, aov/motionVector
+          edge/canny, edge/lineart, edge/softEdge
+          motion/body/pose, motion/face/landmarks, motion/face/speech
+          motion/camera/trajectory, motion/opticalFlow
+          mask/inpaint, mask/subject
+          reference/identity, reference/style
+          text/description
+
+        '/' rather than '#' or ':'. '#' is the URI fragment delimiter and must
+        be percent-encoded the moment a signal name becomes a vocabulary URI,
+        which is the obvious destination for an open taxonomy; it is also a
+        comment character in most of the shells and config formats these
+        strings will travel through. ':' is legal but reads ambiguously beside
+        USD's own ':'-namespaced property names. '/' survives both and reads
+        as hierarchy everywhere.
+
+        Segments should be camelCase and should name the technique, not the
+        tool. Tool and version belong in `preprocessor`."""
+    )
+
+    uniform token polarity = "positive" (
+        allowedTokens = ["positive", "negative"]
+        doc = """Whether the generation is steered toward or away from this
+        signal. Generalises negative prompting to every modality — negative
+        image and reference conditioning both exist — and avoids encoding
+        direction as a negative `strength`, which conflates two independent
+        things and breaks any consumer that clamps weights to a positive
+        range."""
+    )
+
+    rel source (
+        doc = """The element supplying this control, for signals backed by an
+        asset. Should target a prim with UsdsElementAPI applied and
+        role = "control". A relationship rather than an asset path so the
+        control's own version, colour space and provenance travel with it.
+
+        Exactly one of `source` or `value` should be authored. That is a
+        validator rule; the schema cannot express it."""
+    )
+
+    uniform string value = "" (
+        doc = """Inline payload, for signals with no backing element —
+        principally text, but also scalar or short curve data expressed
+        compactly. Empty when `source` is authored.
+
+        Typed `string` rather than `token`: prompt text is long, rarely
+        repeated, and interning it wastes memory for no gain."""
+    )
+
+    uniform float strength = 1.0 (
+        doc = "Conditioning weight. Range is model-specific; 1.0 is nominal."
+    )
+
+    uniform float startFraction = 0.0 (
+        doc = "Fraction of the sampling schedule at which this control engages."
+    )
+
+    uniform float endFraction = 1.0 (
+        doc = """Fraction of the sampling schedule at which this control
+        disengages. Together with startFraction this expresses prompt travel
+        and scheduled conditioning without any further machinery."""
+    )
+
+    uniform string preprocessor = "" (
+        doc = """Tool and version that derived this control from its source,
+        if it was derived rather than authored, e.g. "midas_v3_dpt" or
+        "openpose_1.7.0". This is where implementation names live, which is
+        what keeps `signal` free of them.
+
+        If the preprocessing step is itself worth reproducing in full, model
+        it as its own UsdsGeneration and leave this empty."""
+    )
+}
+
+
+# ---------------------------------------------------------------------------
+# Typed schemas
+# ---------------------------------------------------------------------------
+
+class UsdsImageSequence "UsdsImageSequence" (
+    inherits = </Xformable>
+    doc = """A frame-indexed sequence of image files.
+
+    USD has no first-class image-sequence primitive, so this fills the gap.
+    Inherits Xformable following the UsdMediaSpatialAudio precedent: it gains
+    `purpose` and `visibility` (so PROXY/RENDER falls out of core USD rather
+    than being reinvented) and can optionally be placed in space, which is
+    useful for plate projection cards and layout reference.
+
+    TWO AUTHORING MODES, deliberately. Precedence: if `file` carries time
+    samples, they win and `filePattern` is ignored.
+
+      1. `file` with time samples — resolver-correct, participates in
+         dependency analysis and usdzip packaging, works with value clips.
+         Verbose: one sample per frame. Use this for published elements and
+         anything that must survive archival.
+
+      2. `filePattern` + first/last/padding — compact and human-editable.
+         Typed `string`, not `asset`, because a pattern is not a resolvable
+         asset path and must not be rewritten by flatten or package
+         extraction. The cost is that it is INVISIBLE to dependency analysis;
+         a packaging step must expand it explicitly. Use for work in progress.
+
+    For very large per-frame datasets, prefer USD value clips over either."""
+)
+{
+    asset usds:image:file = @@ (
+        doc = """Time-sampled asset path, one sample per frame. Authoring mode 1."""
+    )
+
+    uniform string usds:image:filePattern = "" (
+        doc = """Printf- or hash-style pattern, e.g. "plate.####.exr" or
+        "plate.%04d.exr". Relative to the layer. Authoring mode 2."""
+    )
+
+    uniform int usds:image:padding = 4 (
+        doc = "Zero-padding width of the frame number in filePattern."
+    )
+
+    uniform int usds:image:step = 1 (
+        doc = "Frame increment. >1 describes an on-twos or subsampled sequence."
+    )
+
+    uniform token usds:image:missingFramePolicy = "error" (
+        allowedTokens = ["error", "hold", "black", "skip"]
+        doc = """What a consumer should do at a gap. Explicit because silent
+        frame-holding is a classic source of shots that look fine in review
+        and are wrong in the delivery."""
+    )
+
+    uniform int2 usds:image:resolution = (0, 0) (
+        doc = "Full-frame pixel dimensions. (0,0) means unknown."
+    )
+
+    uniform float usds:image:pixelAspectRatio = 1.0
+
+    uniform token usds:image:codec = "unknown" (
+        allowedTokens = ["exr", "dpx", "tiff", "jpeg", "png", "mov", "mxf",
+                         "webp", "unknown"]
+        doc = "Container/codec family, for consumers that must route by type."
+    )
+}
+
+
+class UsdsGeneration "UsdsGeneration" (
+    inherits = </Typed>
+    doc = """A record of one generative or algorithmic operation that produced
+    an element. PROV-O 'activity'.
+
+    Modelled as a prim rather than as dictionary metadata for three reasons:
+    dictionaries cannot be validated or given fallbacks; a prim can carry
+    multiple-apply UsdsControlInputAPI instances; and a prim is a node an
+    agent can traverse, target with relationships and reason about, which a
+    nested dict is not.
+
+    Conventionally authored as a child of the element it produced, and
+    targeted by that element's usds:element:generatedBy."""
+)
+{
+    uniform token usds:gen:method = "other" (
+        allowedTokens = ["diffusion", "videoDiffusion", "upscale",
+                         "frameInterpolation", "inpaint", "outpaint",
+                         "depthEstimation", "segmentation", "matting",
+                         "styleTransfer", "denoise", "other"]
+    )
+
+    uniform string usds:gen:modelId = "" (
+        doc = "Stable model identifier, including provider where relevant."
+    )
+
+    uniform string usds:gen:modelVersion = "" (
+        doc = """Model version or weights revision. Distinct from modelId
+        because reproducibility depends on the exact weights, and providers
+        routinely change them behind a stable name."""
+    )
+
+    uniform string usds:gen:modelHash = "" (
+        doc = "Digest of the weights, where obtainable. The only fully reliable model identity."
+    )
+
+    uniform int64 usds:gen:seed = -1 (
+        doc = "-1 means unseeded or not recorded."
+    )
+
+    uniform int usds:gen:steps = 0
+    uniform float usds:gen:guidanceScale = 0.0
+    uniform string usds:gen:sampler = ""
+
+    uniform string usds:gen:parametersJson = "" (
+        doc = """Escape hatch: tool-specific parameters as a JSON object.
+        Present because pretending the closed vocabulary above is sufficient
+        would just push people into abusing customData. Anything that proves
+        load-bearing across tools should graduate out of here into a real
+        attribute."""
+    )
+
+    rel usds:gen:inputs (
+        doc = """Non-control inputs: the source elements operated on. An
+        upscale's input, an inpaint's base image. Controls go on
+        UsdsControlInputAPI instances instead.
+
+        NOTE: text prompts deliberately do NOT live on this schema. A prompt
+        is conditioning like any other signal, and giving it a privileged
+        home here means it cannot carry a weight or a schedule window, cannot
+        express regional or travelling prompts, and — worst — creates a second
+        place where the same fact can be recorded. Author prompts as
+        UsdsControlInputAPI instances with modality = "text",
+        intent = "content" or "style", and the text in `value`. Negative
+        prompts are the same thing with polarity = "negative"."""
+    )
+
+    uniform string usds:gen:executedAt = "" (
+        doc = "ISO 8601 timestamp. Also serves to order multiple generations."
+    )
+
+    uniform string usds:gen:executedBy = "" (
+        doc = "Human or service account that ran the operation. PROV-O 'agent'."
+    )
+
+    uniform token usds:gen:humanReview = "none" (
+        allowedTokens = ["none", "reviewed", "approved", "rejected"]
+        doc = """Whether a human has looked at this output. Separated from
+        element state because 'a human signed off on this generated frame' is
+        a distinct claim from 'this element is approved', and increasingly one
+        that has to be evidenced rather than assumed."""
+    )
+
+    uniform asset usds:gen:c2paManifest = @@ (
+        doc = "Sidecar C2PA manifest, where content credentials are being carried."
+    )
+}
+
+
+class UsdsShot "UsdsShot" (
+    inherits = </Xformable>
+    prepend apiSchemas = ["UsdsFrameRangeAPI", "UsdsVersionAPI"]
+    doc = """A shot: the unit of work, and the root of an element namespace.
+
+    Inherits Xformable (via Imageable) so that `purpose` and `visibility`
+    inherit down to every element beneath it. Setting purpose = "proxy" on a
+    shot switches the whole shot to proxy fidelity with a single opinion,
+    which is the main dividend of not inventing a parallel fidelity axis.
+
+    Register `shot` as a custom Kind in plugInfo.json alongside this schema so
+    that model-hierarchy traversal works."""
+)
+{
+    uniform string usds:shot:code = "" (
+        doc = """Production shot code, e.g. "SEQ010_0020". Distinct from the
+        prim name, which must be a valid USD identifier and therefore cannot
+        always match the code verbatim."""
+    )
+
+    uniform token usds:shot:status = "notStarted" (
+        allowedTokens = ["notStarted", "inProgress", "review", "approved",
+                         "final", "omitted"]
+        doc = "Coarse status. The tracker remains authoritative; this is a cached view."
+    )
+
+    rel usds:shot:primaryOutput (
+        doc = """The element currently standing as this shot's output — the
+        hero comp. Explicit rather than inferred, because 'latest approved
+        comp' is a query whose answer changes and which no traversal rule
+        gets right in every case."""
+    )
+
+    rel usds:shot:requires (
+        doc = """Elements this shot is declared to need in order to be
+        complete, whether or not they exist yet. This is what turns a .usds
+        from a passive manifest into something an agent can plan against:
+        compare `requires` to what is present and in `approved` state, and
+        the gap is the remaining work."""
+    )
+}
+
+
+class UsdsSequence "UsdsSequence" (
+    inherits = </Xformable>
+    prepend apiSchemas = ["UsdsFrameRangeAPI"]
+    doc = """A sequence: an ordered grouping of shots.
+
+    Holds no editorial ordering of its own — that belongs to OTIO. A sequence
+    here is a namespace and a scope for shared opinions (a common OCIO config,
+    a shared environment payload), not a cut."""
+)
+{
+    uniform string usds:sequence:code = ""
+    uniform string usds:sequence:showCode = ""
+
+    rel usds:sequence:shots (
+        doc = """Shots belonging to this sequence, where they are not simply
+        namespace children — e.g. shots shared across sequences, or referenced
+        in from elsewhere."""
+    )
+}

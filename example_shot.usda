@@ -1,0 +1,358 @@
+#usda 1.0
+(
+    """
+    SEQ010_0020 — worked example.
+
+    A shot with: a scanned plate and its proxy, a CG render, a depth pass
+    used as a ControlNet guide, a generated sky element conditioned on that
+    depth pass plus a style reference, and a comp that assembles the lot.
+
+    Note what is NOT here: no cut, no edit, no in/out points relative to a
+    timeline. This file describes the shot's contents and their relationships.
+    An OTIO timeline references it; it does not reference an OTIO timeline.
+    """
+    defaultPrim = "SEQ010"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+    timeCodesPerSecond = 24
+    framesPerSecond = 24
+    startTimeCode = 1001
+    endTimeCode = 1096
+)
+
+def UsdsSequence "SEQ010" (
+    kind = "assembly"
+    prepend apiSchemas = ["UsdsColorAPI"]
+)
+{
+    uniform string usds:sequence:code    = "SEQ010"
+    uniform string usds:sequence:showCode = "AURORA"
+
+    uniform int    usds:frames:first = 1001
+    uniform int    usds:frames:last  = 4820
+    uniform double usds:frames:rate  = 24.0
+
+    # Bound once at sequence level; every element beneath inherits it by
+    # convention. Colour space names are only meaningful against this config.
+    uniform asset  usds:color:ocioConfig = @../../config/aurora-aces-1.3.ocio@
+    uniform string usds:color:display    = "sRGB - Display"
+    uniform string usds:color:view       = "ACES 1.0 - SDR Video"
+
+    def UsdsShot "SEQ010_0020" (
+        kind = "assembly"
+    )
+    {
+        uniform string usds:shot:code   = "SEQ010_0020"
+        uniform token  usds:shot:status = "inProgress"
+
+        uniform int    usds:frames:first     = 1001
+        uniform int    usds:frames:last      = 1096
+        uniform int    usds:frames:handleIn  = 8
+        uniform int    usds:frames:handleOut = 8
+        uniform double usds:frames:rate      = 24.0
+        uniform string usds:frames:sourceTimecodeIn = "01:04:22:11"
+
+        # Typed `timecode`, so this tracks any SdfLayerOffset applied when the
+        # shot is referenced into a longer assembly.
+        uniform timecode usds:frames:stageFirst = 1001
+
+        uniform token  usds:version:trackerSystem = "prism"
+        uniform string usds:version:trackerId     = "shot-8f21c0"
+
+        rel usds:shot:primaryOutput = </SEQ010/SEQ010_0020/Elements/comp_main>
+
+        rel usds:shot:requires = [
+            </SEQ010/SEQ010_0020/Elements/plate_a>,
+            </SEQ010/SEQ010_0020/Elements/cg_beauty>,
+            </SEQ010/SEQ010_0020/Elements/gen_sky>,
+            </SEQ010/SEQ010_0020/Elements/comp_main>,
+        ]
+
+        def Scope "Elements"
+        {
+            # -------------------------------------------------------------
+            # Plate. Two fidelities of one element, expressed with core USD
+            # `purpose` rather than a bespoke axis.
+            # -------------------------------------------------------------
+            def UsdsImageSequence "plate_a" (
+                kind = "component"
+                prepend apiSchemas = ["UsdsElementAPI", "UsdsVersionAPI", "UsdsColorAPI"]
+            )
+            {
+                uniform token  purpose = "render"
+
+                uniform token  usds:element:role       = "plate"
+                uniform token  usds:element:state      = "published"
+                uniform string usds:element:name       = "Plate A"
+                uniform string usds:element:department = "io"
+
+                uniform string usds:version:identifier   = "aurora/seq010/0020/plate/a"
+                uniform asset  usds:version:resolvedPath = @/mnt/show/aurora/seq010/0020/plate/a/v003/@
+                uniform int    usds:version:number       = 3
+                uniform bool   usds:version:immutable    = true
+                uniform string usds:version:contentHash  = "9c1b4e2a77f0d3e5b8a16c40df92718e5a3b0c7d4e1f8a29b6c3d0e7f4a1b8c5"
+                uniform token  usds:version:hashAlgorithm = "sha256"
+                uniform string usds:version:createdAt    = "2026-06-18T14:22:03+01:00"
+                uniform string usds:version:createdBy    = "io.ingest"
+                uniform token  usds:version:trackerSystem = "prism"
+                uniform string usds:version:trackerId    = "ver-31aa02"
+
+                uniform string usds:image:filePattern = "AURORA_SEQ010_0020_plateA_v003.####.exr"
+                uniform int    usds:image:padding     = 4
+                uniform int2   usds:image:resolution  = (4448, 3096)
+                uniform float  usds:image:pixelAspectRatio = 1.0
+                uniform token  usds:image:codec       = "exr"
+                uniform token  usds:image:missingFramePolicy = "error"
+
+                uniform string usds:color:space = "Input - ARRI - V3 LogC (EI800) - Wide Gamut"
+
+                # The proxy is a sibling element, not a second file path on
+                # this one — it has its own resolution, colour space, version
+                # and hash, all of which genuinely differ.
+                def UsdsImageSequence "proxy" (
+                    prepend apiSchemas = ["UsdsElementAPI", "UsdsColorAPI"]
+                )
+                {
+                    uniform token  purpose = "proxy"
+                    uniform token  usds:element:role  = "plate"
+                    uniform token  usds:element:state = "published"
+                    rel usds:element:derivedFrom = </SEQ010/SEQ010_0020/Elements/plate_a>
+
+                    uniform string usds:image:filePattern = "AURORA_SEQ010_0020_plateA_v003_half.####.jpg"
+                    uniform int2   usds:image:resolution  = (2224, 1548)
+                    uniform token  usds:image:codec       = "jpeg"
+                    uniform string usds:color:space       = "Output - sRGB"
+                }
+            }
+
+            # -------------------------------------------------------------
+            # CG render.
+            # -------------------------------------------------------------
+            def UsdsImageSequence "cg_beauty" (
+                kind = "component"
+                prepend apiSchemas = ["UsdsElementAPI", "UsdsVersionAPI", "UsdsColorAPI"]
+            )
+            {
+                uniform token  purpose = "render"
+                uniform token  usds:element:role       = "cg"
+                uniform token  usds:element:state      = "approved"
+                uniform string usds:element:name       = "Ship beauty"
+                uniform string usds:element:department = "lighting"
+
+                uniform string usds:version:identifier = "aurora/seq010/0020/lighting/beauty"
+                uniform int    usds:version:number     = 12
+                uniform bool   usds:version:immutable  = true
+
+                uniform string usds:image:filePattern = "cg_beauty_v012.####.exr"
+                uniform int2   usds:image:resolution  = (2048, 1152)
+                uniform string usds:color:space       = "ACES - ACEScg"
+            }
+
+            # -------------------------------------------------------------
+            # Depth pass, used ONLY as conditioning. role=control pairs with
+            # purpose=guide: visible in a viewport, excluded from renders.
+            # -------------------------------------------------------------
+            def UsdsImageSequence "cg_depth" (
+                kind = "component"
+                prepend apiSchemas = ["UsdsElementAPI", "UsdsColorAPI"]
+            )
+            {
+                uniform token  purpose = "guide"
+                uniform token  usds:element:role  = "control"
+                uniform token  usds:element:state = "published"
+                uniform string usds:element:name  = "Depth (conditioning)"
+                rel usds:element:derivedFrom = </SEQ010/SEQ010_0020/Elements/cg_beauty>
+
+                uniform string usds:image:filePattern = "cg_depth_v012.####.exr"
+                uniform int2   usds:image:resolution  = (2048, 1152)
+                uniform string usds:color:space       = "Utility - Raw"
+            }
+
+            def UsdsImageSequence "art_skyref" (
+                prepend apiSchemas = ["UsdsElementAPI", "UsdsColorAPI"]
+            )
+            {
+                uniform token  purpose = "guide"
+                uniform token  usds:element:role  = "control"
+                uniform token  usds:element:state = "approved"
+                uniform string usds:element:name  = "Sky style reference"
+                uniform string usds:image:filePattern = "artdept_sky_keyart_v002.png"
+                uniform string usds:color:space       = "Output - sRGB"
+            }
+
+            # -------------------------------------------------------------
+            # Generated element. The generation record is a child prim, not
+            # a metadata dict, so it can carry multiple control instances and
+            # be targeted by relationships.
+            # -------------------------------------------------------------
+            def UsdsImageSequence "gen_sky" (
+                kind = "component"
+                prepend apiSchemas = ["UsdsElementAPI", "UsdsVersionAPI", "UsdsColorAPI"]
+            )
+            {
+                uniform token  purpose = "render"
+                uniform token  usds:element:role       = "cg"
+                uniform token  usds:element:state      = "pending"
+                uniform string usds:element:name       = "Generated sky"
+                uniform string usds:element:department = "dmp"
+
+                rel usds:element:generatedBy = </SEQ010/SEQ010_0020/Elements/gen_sky/generation>
+
+                uniform string usds:version:identifier = "aurora/seq010/0020/dmp/sky"
+                uniform int    usds:version:number     = 4
+                uniform bool   usds:version:immutable  = false
+
+                uniform string usds:image:filePattern = "gen_sky_v004.####.exr"
+                uniform int2   usds:image:resolution  = (2048, 1152)
+                uniform string usds:color:space       = "ACES - ACEScg"
+
+                def UsdsGeneration "generation" (
+                    prepend apiSchemas = [
+                        "UsdsControlInputAPI:depth",
+                        "UsdsControlInputAPI:style",
+                        "UsdsControlInputAPI:prompt",
+                        "UsdsControlInputAPI:avoid",
+                    ]
+                )
+                {
+                    uniform token  usds:gen:method        = "videoDiffusion"
+                    uniform string usds:gen:modelId       = "internal/skyforge"
+                    uniform string usds:gen:modelVersion  = "2.4.1"
+                    uniform string usds:gen:modelHash     = "b7e4...c19a"
+                    uniform int64  usds:gen:seed          = 774451209
+                    uniform int    usds:gen:steps         = 40
+                    uniform float  usds:gen:guidanceScale = 6.5
+                    uniform string usds:gen:sampler       = "dpmpp_2m_sde"
+                    uniform string usds:gen:parametersJson = '{"temporal_window": 16, "overlap": 4}'
+
+                    uniform string usds:gen:executedAt    = "2026-07-02T11:47:55+01:00"
+                    uniform string usds:gen:executedBy    = "s.okafor"
+                    uniform token  usds:gen:humanReview   = "reviewed"
+
+                    rel usds:gen:inputs = </SEQ010/SEQ010_0020/Elements/plate_a>
+
+                    # Asset-backed structural control.
+                    uniform token  usds:control:depth:modality = "video"
+                    uniform token  usds:control:depth:intent   = "structure"
+                    uniform token  usds:control:depth:signal   = "aov/depth"
+                    rel    usds:control:depth:source = </SEQ010/SEQ010_0020/Elements/cg_depth>
+                    uniform float  usds:control:depth:strength      = 0.85
+                    uniform float  usds:control:depth:startFraction = 0.0
+                    uniform float  usds:control:depth:endFraction   = 0.7
+                    uniform string usds:control:depth:preprocessor  = ""
+
+                    # Asset-backed style reference.
+                    uniform token  usds:control:style:modality = "image"
+                    uniform token  usds:control:style:intent   = "style"
+                    uniform token  usds:control:style:signal   = "reference/style"
+                    rel    usds:control:style:source = </SEQ010/SEQ010_0020/Elements/art_skyref>
+                    uniform float  usds:control:style:strength = 0.4
+
+                    # Text conditioning as a control like any other, so it
+                    # carries a weight and a schedule window.
+                    uniform token  usds:control:prompt:modality = "text"
+                    uniform token  usds:control:prompt:intent   = "content"
+                    uniform token  usds:control:prompt:signal   = "text/description"
+                    uniform string usds:control:prompt:value    = "overcast dusk sky, heavy stratus, low sun break at horizon left"
+                    uniform float  usds:control:prompt:strength = 1.0
+
+                    uniform token  usds:control:avoid:modality = "text"
+                    uniform token  usds:control:avoid:intent   = "content"
+                    uniform token  usds:control:avoid:signal   = "text/description"
+                    uniform token  usds:control:avoid:polarity = "negative"
+                    uniform string usds:control:avoid:value    = "birds, aircraft, lens flare"
+                }
+            }
+
+            # -------------------------------------------------------------
+            # Audio-driven facial performance. Proof that the taxonomy absorbs
+            # a non-image conditioning signal with no schema change: a dialogue
+            # track is modality=audio, intent=motion, signal=motion/face/speech.
+            # -------------------------------------------------------------
+            def UsdsImageSequence "dialogue_wav" (
+                prepend apiSchemas = ["UsdsElementAPI"]
+            )
+            {
+                uniform token  purpose = "guide"
+                uniform token  usds:element:role  = "control"
+                uniform token  usds:element:state = "published"
+                uniform string usds:element:name  = "Dialogue stem (lip sync source)"
+                uniform string usds:image:filePattern = "AURORA_SEQ010_0020_dx_v002.wav"
+            }
+
+            def UsdsImageSequence "gen_faceanim" (
+                kind = "component"
+                prepend apiSchemas = ["UsdsElementAPI", "UsdsVersionAPI"]
+            )
+            {
+                uniform token  purpose = "render"
+                uniform token  usds:element:role       = "cg"
+                uniform token  usds:element:state      = "wip"
+                uniform string usds:element:name       = "Retimed facial performance"
+                uniform string usds:element:department = "anim"
+                rel usds:element:generatedBy = </SEQ010/SEQ010_0020/Elements/gen_faceanim/generation>
+
+                uniform string usds:version:identifier = "aurora/seq010/0020/anim/face"
+                uniform string usds:image:filePattern  = "gen_faceanim_v001.####.exr"
+
+                def UsdsGeneration "generation" (
+                    prepend apiSchemas = [
+                        "UsdsControlInputAPI:speech",
+                        "UsdsControlInputAPI:bodyPose",
+                    ]
+                )
+                {
+                    uniform token  usds:gen:method       = "other"
+                    uniform string usds:gen:modelId      = "internal/visemenet"
+                    uniform string usds:gen:modelVersion = "0.9.2"
+                    uniform string usds:gen:executedAt   = "2026-07-05T16:10:00+01:00"
+                    uniform token  usds:gen:humanReview  = "none"
+
+                    uniform token  usds:control:speech:modality = "audio"
+                    uniform token  usds:control:speech:intent   = "motion"
+                    uniform token  usds:control:speech:signal   = "motion/face/speech"
+                    rel    usds:control:speech:source = </SEQ010/SEQ010_0020/Elements/dialogue_wav>
+                    uniform float  usds:control:speech:strength = 1.0
+
+                    # Technique in `signal`, implementation in `preprocessor`.
+                    uniform token  usds:control:bodyPose:modality = "video"
+                    uniform token  usds:control:bodyPose:intent   = "motion"
+                    uniform token  usds:control:bodyPose:signal   = "motion/body/pose"
+                    rel    usds:control:bodyPose:source = </SEQ010/SEQ010_0020/Elements/plate_a>
+                    uniform string usds:control:bodyPose:preprocessor = "openpose_1.7.0"
+                    uniform float  usds:control:bodyPose:strength     = 0.6
+                }
+            }
+
+            # -------------------------------------------------------------
+            # Comp. Not yet delivered — state is wip and there is no version,
+            # which is exactly the gap usds:shot:requires makes queryable.
+            # -------------------------------------------------------------
+            def UsdsImageSequence "comp_main" (
+                kind = "component"
+                prepend apiSchemas = ["UsdsElementAPI", "UsdsVersionAPI", "UsdsColorAPI"]
+            )
+            {
+                uniform token  purpose = "render"
+                uniform token  usds:element:role       = "comp"
+                uniform token  usds:element:state      = "wip"
+                uniform string usds:element:name       = "Main comp"
+                uniform string usds:element:department = "comp"
+
+                rel usds:element:derivedFrom = [
+                    </SEQ010/SEQ010_0020/Elements/plate_a>,
+                    </SEQ010/SEQ010_0020/Elements/cg_beauty>,
+                    </SEQ010/SEQ010_0020/Elements/gen_sky>,
+                ]
+
+                uniform string usds:version:identifier = "aurora/seq010/0020/comp/main"
+                uniform int    usds:version:number     = 7
+                uniform bool   usds:version:immutable  = false
+
+                uniform string usds:image:filePattern = "comp_main_v007.####.exr"
+                uniform int2   usds:image:resolution  = (2048, 1152)
+                uniform string usds:color:space       = "ACES - ACEScg"
+            }
+        }
+    }
+}
